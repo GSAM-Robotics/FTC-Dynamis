@@ -46,7 +46,7 @@ public class MainTeleOp extends OpMode {
         boolean currentLb = gamepad1.left_bumper;
 
         if (currentLb && !lastLb) {
-            shooter.launch(112);
+            shooter.launchRightMotorTest(56);
         }
 
         lastLb = currentLb;
@@ -59,8 +59,8 @@ public class MainTeleOp extends OpMode {
         telemetry.addData("Recovery Attempted", shooter.wasRecoveryAttempted());
         telemetry.addData("Recovery Status", shooter.getRecoveryStatus());
         telemetry.addData("Recovery Successful", shooter.wasRecoverySuccessful());
-
         telemetry.addData("Shooter Sync", shooter.getSyncStatus());
+        telemetry.addData("Returning", shooter.isReturning());
 
         boolean currentRb = gamepad1.right_bumper;
 
@@ -81,10 +81,20 @@ public class MainTeleOp extends OpMode {
         telemetry.addData("Drive", drive);
         telemetry.addData("Turn", turn);
         telemetry.addData("Intake", activeIntaker);
+
         telemetry.addData("Shooter Left", shooter.getLeftPosition());
         telemetry.addData("Shooter Right", shooter.getRightPosition());
         telemetry.addData("Shooter Error", shooter.getSynchronizationError());
         telemetry.addData("Sync Status", shooter.getSyncStatus());
+        telemetry.addData("Returning", shooter.isReturning());
+        telemetry.addData("Left Busy", shooter.isLeftBusy());
+        telemetry.addData("Right Busy", shooter.isRightBusy());
+        telemetry.addData("Left Target", shooter.getLeftTarget());
+        telemetry.addData("Right Target", shooter.getRightTarget());
+        telemetry.addData("Left Position", shooter.getLeftPosition());
+        telemetry.addData("Right Position", shooter.getRightPosition());
+        telemetry.addData("Left Target", shooter.getLeftTarget());
+        telemetry.addData("Right Target", shooter.getRightTarget());
 
         telemetry.update();
     }

@@ -5,8 +5,15 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 
 public class Shooter {
 
+    private static final int DECELERATION_DISTANCE = 100;
+
+    private static final double MIN_POWER = 0.15;
+    private static final double MAX_POWER = 1.0;
     private final DcMotor leftMotor;
     private final DcMotor rightMotor;
+
+    private boolean rightMotorTest = false;
+
     private static final double TICKS_PER_MOTOR_REV = 28.0;
     private static double GEAR_RATIO = 1.0;
     private static final int MAX_SYNC_ERROR = 2;
@@ -52,6 +59,8 @@ public class Shooter {
     private FailureReason failureReason = FailureReason.NONE;
     private RecoveryStatus recoveryStatus = RecoveryStatus.NOT_NEEDED;
 
+
+
     private long movementStartTime;
 
     private static final long TIMEOUT_MS = 3000;
@@ -63,8 +72,8 @@ public class Shooter {
         leftMotor.setPower(0);
         rightMotor.setPower(0);
 
-        leftMotor.setDirection(DcMotor.Direction.FORWARD);
-        rightMotor.setDirection(DcMotor.Direction.REVERSE);
+        leftMotor.setDirection(DcMotor.Direction.REVERSE);
+        rightMotor.setDirection(DcMotor.Direction.FORWARD);
 
         leftMotor.setTargetPosition(leftMotor.getCurrentPosition());
         rightMotor.setTargetPosition(rightMotor.getCurrentPosition());
@@ -108,14 +117,76 @@ public class Shooter {
         returning = false;
         busy = true;
     }
+    public void launchRightMotorTest(int ticks) {
+        if (busy || ticks <= 0) return;
 
+        leftMotor.setPower(0);
+
+        rightStart = rightMotor.getCurrentPosition();
+
+        rightMotor.setTargetPosition(rightStart + ticks);
+        rightMotor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        rightMotor.setPower(MAX_POWER);
+
+        movementStartTime = System.nanoTime();
+
+        failed = false;
+        returning = false;
+        busy = true;
+        rightMotorTest = true;
+    }
+    private void updateRightMotorTest() {
+        if (!busy) return;
+
+        long elapsedTime =
+                (System.nanoTime() - movementStartTime) / 1_000_000;
+
+        if (elapsedTime >= TIMEOUT_MS) {
+            rightMotor.setPower(0);
+            failed = true;
+            failureReason = FailureReason.TIMEOUT;
+            busy = false;
+            returning = false;
+            rightMotorTest = false;
+            return;
+        }
+        if (rightMotor.isBusy()) {
+            updateDeceleration();
+        }
+
+        if (!returning) {
+            if (!rightMotor.isBusy()) {
+                returning = true;
+
+                rightMotor.setTargetPosition(rightStart);
+                rightMotor.setPower(MAX_POWER);
+
+                movementStartTime = System.nanoTime();
+            }
+        } else {
+            if (!rightMotor.isBusy()) {
+                rightMotor.setPower(0);
+                busy = false;
+                returning = false;
+                failed = false;
+                rightMotorTest = false;
+            }
+        }
+    }
     public void update() {
+
+        if (rightMotorTest) {
+            updateRightMotorTest();
+            return;
+        }
 
         if (!busy) {
             return;
+        }
 
-        }int syncError = getSynchronizationError();
-        if (syncError >= CRITICAL_SYNC_ERROR) {
+        int syncError = getSynchronizationError();
+
+       if (syncError >= CRITICAL_SYNC_ERROR) {
             leftMotor.setPower(0);
             rightMotor.setPower(0);
 
@@ -147,18 +218,22 @@ public class Shooter {
 
             if (!leftMotor.isBusy() && !rightMotor.isBusy()) {
 
+                returning = true;
+
                 leftMotor.setTargetPosition(leftStart);
                 rightMotor.setTargetPosition(rightStart);
+
+                leftMotor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+                rightMotor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
 
                 leftMotor.setPower(1.0);
                 rightMotor.setPower(1.0);
 
                 movementStartTime = System.nanoTime();
-
-                returning = true;
             }
+        }
 
-        } else {
+        else {
 
             if (!leftMotor.isBusy() && !rightMotor.isBusy()) {
 
@@ -171,9 +246,47 @@ public class Shooter {
             }
         }
     }
+    private void updateDeceleration() {
+        int currentPosition = rightMotor.getCurrentPosition();
+        int targetPosition = rightMotor.getTargetPosition();
+
+        int remainingTicks = Math.abs(targetPosition - currentPosition);
+
+        double power;
+
+        if (remainingTicks >= DECELERATION_DISTANCE) {
+            power = MAX_POWER;
+        } else {
+            double progress = (double) remainingTicks / DECELERATION_DISTANCE;
+
+            power = MIN_POWER + (MAX_POWER - MIN_POWER) * progress;
+        }
+
+        rightMotor.setPower(power);
+    }
 
     public boolean isFinished() {
         return !busy;
+    }
+
+    public boolean isLeftBusy() {
+        return leftMotor.isBusy();
+    }
+
+    public boolean isRightBusy() {
+        return rightMotor.isBusy();
+    }
+
+    public int getLeftTarget() {
+        return leftMotor.getTargetPosition();
+    }
+
+    public int getRightTarget() {
+        return rightMotor.getTargetPosition();
+    }
+
+    public boolean isReturning() {
+        return returning;
     }
 
     public boolean hasFailed() {
@@ -208,6 +321,14 @@ public class Shooter {
         }
         busy = false;
         returning = false;
+    }
+
+    public void enableRightMotorTest() {
+        rightMotorTest = true;
+    }
+
+    public void disableRightMotorTest() {
+        rightMotorTest = false;
     }
 
     private int getLeftDisplacement() {
