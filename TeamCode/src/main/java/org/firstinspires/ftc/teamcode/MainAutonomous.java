@@ -4,22 +4,24 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.IMU;
-import org.firstinspires.ftc.teamcode.subsystems.Drivetrain;
 
 import org.firstinspires.ftc.teamcode.control.Odometry;
+import org.firstinspires.ftc.teamcode.subsystems.Drivetrain;
+import org.firstinspires.ftc.teamcode.vision.WebcamTest;
 
 @Autonomous(name = "MainAutonomous")
 public class MainAutonomous extends LinearOpMode {
 
-    private Drivetrain drivetrain;
-    private Odometry odometry;
+private Drivetrain drivetrain;
+private Odometry odometry;
+private WebcamTest webcam;
 
-    private DcMotor leftMotor;
-    private DcMotor rightMotor;
-    private IMU imu;
+private DcMotor leftMotor;
+private DcMotor rightMotor;
+private IMU imu;
 
-    @Override
-    public void runOpMode() {
+@Override
+public void runOpMode() {
 
         leftMotor = hardwareMap.get(DcMotor.class, "leftMotor");
         rightMotor = hardwareMap.get(DcMotor.class, "rightMotor");
@@ -39,21 +41,27 @@ public class MainAutonomous extends LinearOpMode {
 
         odometry.reset();
 
-        telemetry.addData("Status", "Initialized");
-        telemetry.update();
+        webcam = new WebcamTest(hardwareMap);
 
-        waitForStart();
-
-        if (!opModeIsActive()) {
-            return;
+        while (!isStarted() && !isStopRequested()) {
+            telemetry.addData("Status", "Initialized");
+            telemetry.addData("Camera", webcam.getState());
+            telemetry.update();
+            sleep(50);
         }
 
-        odometry.update();
+        if (opModeIsActive()) {
+            odometry.update();
+            odometry.turnLeft(360);
+            drivetrain.stop();
+        }
 
-        odometry.turnLeft(360);
+        while (opModeIsActive()) {
+            telemetry.addData("Camera", webcam.getState());
+            telemetry.update();
+            sleep(50);
+        }
 
-
-
-        drivetrain.stop();
+        webcam.close();
     }
 }
