@@ -1,24 +1,27 @@
-
 package org.firstinspires.ftc.teamcode;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.CRServo;
 import org.firstinspires.ftc.teamcode.subsystems.Drivetrain;
+import org.firstinspires.ftc.teamcode.subsystems.Shooter;
 
 @TeleOp(name = "MainTeleOp")
 public class MainTeleOp extends OpMode {
 
     private Drivetrain drivetrain;
+    private Shooter shooter;
     private CRServo servoLeft;
     private CRServo servoRight;
 
     private boolean activeIntaker = false;
     private boolean lastRb = false;
+    private boolean lastLb = false;
 
     @Override
     public void init() {
         drivetrain = new Drivetrain(hardwareMap);
+        shooter = new Shooter(hardwareMap);
 
         servoLeft = hardwareMap.get(CRServo.class, "servoLeft");
         servoRight = hardwareMap.get(CRServo.class, "servoRight");
@@ -36,13 +39,26 @@ public class MainTeleOp extends OpMode {
     public void loop() {
         double drive = -gamepad1.right_stick_y;
         double turn = gamepad1.left_stick_x;
+
         drivetrain.arcadeDrive(drive, turn);
+        shooter.update();
+
+        boolean currentLb = gamepad1.left_bumper;
+
+        if (currentLb && !lastLb) {
+            shooter.launch();
+        }
+
+        lastLb = currentLb;
+
+        telemetry.addData("Shooter", shooter.isBusy() ? "MOVING" : "READY");
 
         boolean currentRb = gamepad1.right_bumper;
 
         if (currentRb && !lastRb) {
             activeIntaker = !activeIntaker;
         }
+
         lastRb = currentRb;
 
         if (activeIntaker) {
@@ -56,12 +72,17 @@ public class MainTeleOp extends OpMode {
         telemetry.addData("Drive", drive);
         telemetry.addData("Turn", turn);
         telemetry.addData("Intake", activeIntaker);
+
+        telemetry.addData("Shooter Left", shooter.getLeftPosition());
+        telemetry.addData("Shooter Right", shooter.getRightPosition());
+
         telemetry.update();
     }
 
     @Override
     public void stop() {
         drivetrain.stop();
+        shooter.stop();
         servoLeft.setPower(0.0);
         servoRight.setPower(0.0);
     }
