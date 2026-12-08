@@ -2,8 +2,8 @@ package org.firstinspires.ftc.teamcode;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.CRServo;
 import org.firstinspires.ftc.teamcode.subsystems.Drivetrain;
+import org.firstinspires.ftc.teamcode.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.subsystems.Shooter;
 
 @TeleOp(name = "MainTeleOp")
@@ -11,10 +11,9 @@ public class MainTeleOp extends OpMode {
 
     private Drivetrain drivetrain;
     private Shooter shooter;
-    private CRServo servoLeft;
-    private CRServo servoRight;
+    private Intake intake;
 
-    private boolean activeIntaker = false;
+    private boolean activeIntake = false;
     private boolean lastRb = false;
     private boolean lastLb = false;
 
@@ -22,14 +21,7 @@ public class MainTeleOp extends OpMode {
     public void init() {
         drivetrain = new Drivetrain(hardwareMap);
         shooter = new Shooter(hardwareMap);
-
-        servoLeft = hardwareMap.get(CRServo.class, "servoLeft");
-        servoRight = hardwareMap.get(CRServo.class, "servoRight");
-
-        servoRight.setDirection(CRServo.Direction.REVERSE);
-
-        servoLeft.setPower(0.0);
-        servoRight.setPower(0.0);
+        intake = new Intake(hardwareMap);
 
         telemetry.addData("Status", "Initialized");
         telemetry.update();
@@ -56,22 +48,20 @@ public class MainTeleOp extends OpMode {
         boolean currentRb = gamepad1.right_bumper;
 
         if (currentRb && !lastRb) {
-            activeIntaker = !activeIntaker;
+            activeIntake = !activeIntake;
         }
 
         lastRb = currentRb;
 
-        if (activeIntaker) {
-            servoLeft.setPower(1.0);
-            servoRight.setPower(1.0);
+        if (activeIntake) {
+            intake.intake();
         } else {
-            servoLeft.setPower(0.0);
-            servoRight.setPower(0.0);
+            intake.stop();
         }
 
         telemetry.addData("Drive", drive);
         telemetry.addData("Turn", turn);
-        telemetry.addData("Intake", activeIntaker);
+        telemetry.addData("Intake", activeIntake);
 
         telemetry.addData("Shooter Left", shooter.getLeftPosition());
         telemetry.addData("Shooter Right", shooter.getRightPosition());
@@ -83,7 +73,6 @@ public class MainTeleOp extends OpMode {
     public void stop() {
         drivetrain.stop();
         shooter.stop();
-        servoLeft.setPower(0.0);
-        servoRight.setPower(0.0);
+        intake.stop();
     }
 }
