@@ -6,6 +6,8 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.IMU;
 
 import org.firstinspires.ftc.teamcode.control.Odometry;
+import org.firstinspires.ftc.teamcode.autonomous.AutonomousConfig;
+import org.firstinspires.ftc.teamcode.autonomous.Routes;
 import org.firstinspires.ftc.teamcode.subsystems.Drivetrain;
 import org.firstinspires.ftc.teamcode.vision.WebcamTest;
 
@@ -13,56 +15,43 @@ import org.firstinspires.ftc.teamcode.vision.WebcamTest;
 public class MainAutonomous extends LinearOpMode {
 
 private Drivetrain drivetrain;
+private AutonomousConfig config;
+private Routes routes;
 private Odometry odometry;
 private WebcamTest webcam;
 private DcMotor leftMotor;
 private DcMotor rightMotor;
 private IMU imu;
 
-private boolean isBlue = false;
-
 @Override
 public void runOpMode() {
+    leftMotor = hardwareMap.get(DcMotor.class, "leftMotor");
+    rightMotor = hardwareMap.get(DcMotor.class, "rightMotor");
+    imu = hardwareMap.get(IMU.class, "imu");
 
-        leftMotor = hardwareMap.get(DcMotor.class, "leftMotor");
-        rightMotor = hardwareMap.get(DcMotor.class, "rightMotor");
-        imu = hardwareMap.get(IMU.class, "imu");
+    drivetrain = new Drivetrain(hardwareMap);
+    webcam = new WebcamTest(hardwareMap);
+    odometry = new Odometry(leftMotor, rightMotor, imu, drivetrain,
+            this,
+            0.045,
+            560.0
+    );
+    config = new AutonomousConfig(this);
+    routes = new Routes(odometry, config);
 
-        drivetrain = new Drivetrain(hardwareMap);
+    config.selectConfiguration();
 
-        odometry = new Odometry(
-                leftMotor,
-                rightMotor,
-                imu,
-                drivetrain,
-                this,
-                0.045,
-                560.0
-        );
+    waitForStart();
 
-        odometry.reset();
-
-        webcam = new WebcamTest(hardwareMap);
-
-        while (!isStarted() && !isStopRequested()) {
-            telemetry.addData("Status", "Initialized");
-            telemetry.addData("Camera", webcam.getState());
-            telemetry.update();
-            sleep(50);
-        }
-
-        if (opModeIsActive()) {
-            odometry.update();
-            odometry.turnLeft(360);
-            drivetrain.stop();
-        }
-
-        while (opModeIsActive()) {
-            telemetry.addData("Camera", webcam.getState());
-            telemetry.update();
-            sleep(50);
-        }
-
+    if (isStopRequested()) {
         webcam.close();
+        return;
+    }
+
+    odometry.reset();
+    routes.execute();
+    drivetrain.stop();
+    webcam.close();
+
     }
 }
