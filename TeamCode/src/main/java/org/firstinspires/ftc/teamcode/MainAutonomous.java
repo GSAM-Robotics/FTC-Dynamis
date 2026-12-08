@@ -10,7 +10,8 @@ import org.firstinspires.ftc.teamcode.subsystems.Drivetrain;
 import org.firstinspires.ftc.teamcode.vision.WebcamTest;
 
 @Autonomous(name = "MainAutonomous")
-public class MainAutonomous extends LinearOpMode {
+public class
+MainAutonomous extends LinearOpMode {
 
 private Drivetrain drivetrain;
 private Odometry odometry;

@@ -79,9 +79,8 @@ public class Odometry {
         double distance = (dLeft + dRight) / 2.0;
 
         double deltaTheta = angleDifferenceRad(currentTheta, lastTheta);
-        accumulatedAngle = 0.0;
+        accumulatedAngle += deltaTheta;
         double thetaMid = lastTheta + deltaTheta / 2.0;
-
         x += distance * Math.cos(thetaMid);
         y += distance * Math.sin(thetaMid);
         theta = currentTheta;
@@ -105,35 +104,43 @@ public class Odometry {
         return difference;
     }
 
+    private double calculatePower(double remaining, double maxPower, double minPower, double slowDownRange) {
+        double factor = Math.max(0.0, Math.min(1.0, remaining / slowDownRange));
+
+        return minPower + (maxPower - minPower) * factor;
+    }
+
     public void turnLeft(double targetAngleDeg) {
-        accumulatedAngle = 0.0;
         update();
+        accumulatedAngle = 0.0;
 
         while (opMode.opModeIsActive()) {
-            drivetrain.setPower(-0.40, 0.40);
             update();
 
-            if (accumulatedAngle >= degreesToRadians(targetAngleDeg)) {
-                break;
-            }
-        }
+            double remaining = targetAngleDeg - Math.toDegrees(accumulatedAngle);
+            if (remaining <= 0) break;
 
+            double power = calculatePower(remaining, 0.40, 0.20, 15.0);
+
+            drivetrain.setPower(-power, power);
+        }
         drivetrain.stop();
     }
 
     public void turnRight(double targetAngleDeg) {
-        accumulatedAngle = 0.0;
         update();
+        accumulatedAngle = 0.0;
 
         while (opMode.opModeIsActive()) {
-            drivetrain.setPower(0.40, -0.40);
             update();
 
-            if (accumulatedAngle <= -degreesToRadians(targetAngleDeg)) {
-                break;
-            }
-        }
+            double remaining = targetAngleDeg + Math.toDegrees(accumulatedAngle);
+            if (remaining <= 0) break;
 
+            double power = calculatePower(remaining, 0.40, 0.20, 15.0);
+
+            drivetrain.setPower(power, -power);
+        }
         drivetrain.stop();
     }
 
@@ -144,16 +151,18 @@ public class Odometry {
         double startY = y;
 
         while (opMode.opModeIsActive()) {
-            drivetrain.setPower(0.30, 0.30);
             update();
 
             double deltaX = x - startX;
             double deltaY = y - startY;
             double travelledDistance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
 
-            if (travelledDistance >= targetDistance) {
-                break;
-            }
+            if (travelledDistance >= targetDistance) break;
+
+            double remaining = targetDistance - travelledDistance;
+            double power = calculatePower(remaining, 0.35, 0.15, 0.12);
+
+            drivetrain.setPower(power, power);
         }
 
         drivetrain.stop();
