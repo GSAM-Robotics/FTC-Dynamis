@@ -36,16 +36,19 @@ public class MainTeleOp extends OpMode {
         shooter.update();
 
         boolean currentLb = gamepad1.left_bumper;
+        boolean currentRb = gamepad1.right_bumper;
 
         if (currentLb && !lastLb) {
+            if (activeIntake) {
+                activeIntake = false;
+                intake.stop();
+            }
             shooter.launch();
         }
 
         lastLb = currentLb;
 
         telemetry.addData("Shooter", shooter.isBusy() ? "MOVING" : "READY");
-
-        boolean currentRb = gamepad1.right_bumper;
 
         if (currentRb && !lastRb) {
             activeIntake = !activeIntake;

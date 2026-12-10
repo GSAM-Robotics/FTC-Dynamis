@@ -120,7 +120,7 @@ public class Odometry {
             double remaining = targetAngleDeg - Math.toDegrees(accumulatedAngle);
             if (remaining <= 0) break;
 
-            double power = calculatePower(remaining, 0.40, 0.20, 15.0);
+            double power = calculatePower(remaining, 0.40, 0.10, 20.0);
 
             drivetrain.setPower(-power, power);
         }
@@ -137,7 +137,7 @@ public class Odometry {
             double remaining = targetAngleDeg + Math.toDegrees(accumulatedAngle);
             if (remaining <= 0) break;
 
-            double power = calculatePower(remaining, 0.40, 0.20, 15.0);
+            double power = calculatePower(remaining, 0.40, 0.10, 20.0);
 
             drivetrain.setPower(power, -power);
         }
@@ -160,7 +160,7 @@ public class Odometry {
             if (travelledDistance >= targetDistance) break;
 
             double remaining = targetDistance - travelledDistance;
-            double power = calculatePower(remaining, 0.35, 0.15, 0.12);
+            double power = calculatePower(remaining, 0.35, 0.1, 0.20);
 
             drivetrain.setPower(power, power);
         }

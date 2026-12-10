@@ -6,12 +6,12 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 public class Shooter {
 
-    private static final int LAUNCH_TICKS = 150;
+    private static final int LAUNCH_TICKS = 60;
     private static final double LAUNCH_POWER = 1.0;
     private static final double LAUNCH_TIMEOUT_S = 1.0;
 
-    private static final double RETURN_POWER = 0.18;
-    private static final double RETURN_MIN_POWER = 0.08;
+    private static final double RETURN_POWER = 0.1;
+    private static final double RETURN_MIN_POWER = 0.05;
     private static final int SLOW_ZONE_TICKS = 70;
     private static final int HOME_TOLERANCE_TICKS = 3;
     private static final double RETURN_TIMEOUT_S = 5.0;
@@ -46,6 +46,7 @@ public class Shooter {
         if (state != State.IDLE) {
             return;
         }
+
         state = State.LAUNCHING;
         timer.reset();
         setPower(LAUNCH_POWER);
