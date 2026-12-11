@@ -1,22 +1,29 @@
-# Geometria das rotas BIOBUZZ
+# Rotas autônomas BIOBUZZ
 
-Abra index.html para ver as 12 configurações. Cada SVG está em escala no campo nominal de 3,6576 m. A seta curta identifica a frente do chassi; a linha magenta sai pela traseira e termina na abertura. Os retângulos cinza são envelopes de exclusão. Caminhos coincidentes de cores diferentes representam ida e recuo.
+Abra index.html para ver as 12 configurações RED e BLUE no campo nominal de 3,6576 × 3,6576 m. Cada mapa usa o traçado emitido pelo Routes.java com odometria simulada. Os quadrados mostram o chassi de 44 × 44 cm com a frente indicada por setas. O magenta liga a pose de tiro ao centro da abertura em planta. Os mapas mostram a execução nominal com a câmera desconectada.
 
-| RED | Centro de tiro X, Y (m) | Frente | Traseira | Distância horizontal centro–abertura | Percurso total 1 / 2 |
-|---|---|---:|---:|---:|---:|
-| SCORE_FIRST | +1,6088; −0,3240 | 0° | 180° | 1,2084 m | 3,942 / 4,991 m |
-| SCORE_SECOND | −1,3900; −0,2548 | 176° | 356° | 0,9920 m | 2,549 / 4,236 m |
+| Estratégia RED | Centro no disparo (X, Y) | Frente / disparo traseiro | Distância horizontal à abertura |
+|---|---|---|---:|
+| SCORE_FIRST 1/2 · Audience Side | (+1,4600 m, −0,3240 m) | 0° / 180° | 1,0596 m |
+| SCORE_SECOND 1/2 · Scoring Side | (−1,2700 m, −0,2632 m) | 176° / 356° | 0,8717 m |
 
-BLUE gira a planta inteira em 180°. Em SECOND, Y deriva da reta que passa pelo centro da abertura (−0,4004; −0,3240) e forma 4° com X. O quadrado girado tem semiextensão em cada eixo de 0,22 × (cos 4° + sen 4°) = 0,2348 m. A folga nominal à parede Scoring é 20,4 cm. A projeção do chassi termina em X = −1,6248 m, deixando pelo menos 2,5 cm até o envelope conservador da FLOWER que começa em X = −1,65 m. O giro de aproximação ocorre em X = −1,32 m. Depois da aproximação reta de 7,0 cm, a visão verifica o alvo com os motores parados. A catapulta só é acionada quando o cluster da CELL elevada, o ângulo, a pose e a reserva de tempo passam nas verificações.
+BLUE gira as posições e orientações em 180°. Em SECOND, Y deriva da reta que passa pela abertura elevada (−0,4004 m, −0,3240 m) com inclinação de 4° em planta. O chassi girado tem semiextensão de 0,2348 m em X. A folga à parede na pose é 32,4 cm e a separação em X do envelope da FLOWER é 14,5 cm. A distância à abertura é horizontal e começa no centro do chassi.
 
-## Visada e entrada na CELL
+| Rota (RED e BLUE) | Reta acumulada | Folga mínima FLOWER | Folga mínima aos envelopes sólidos |
+|---|---:|---:|---:|
+| SCORE_FIRST 1 | 3,626 m | 43,00 cm | 4,89 cm |
+| SCORE_FIRST 2 | 4,593 m | 14,42 cm | 4,89 cm |
+| SCORE_SECOND 1 | 2,408 m | 13,23 cm | 13,23 cm |
+| SCORE_SECOND 2 | 3,943 m | 13,66 cm | 4,89 cm |
+| PARK_ONLY 1 | 0,404 m | 51,14 cm | 51,14 cm |
+| PARK_ONLY 2 | 0,449 m | 61,40 cm | 61,40 cm |
 
-A abertura elevada tem cerca de 20 × 14 polegadas e sua borda vai de aproximadamente 53,5 a 65,6 polegadas do piso. A linha horizontal de tiro chega pelo lado aberto, com desvio em planta de 0° em FIRST e 4° em SECOND. A abertura está inclinada. A trajetória do centro do POLLEN precisa atravessar a abertura para dentro, com folga às bordas. O alcance horizontal sozinho não determina se isso ocorre.
+A tabela inclui os giros, com amostras a cada 0,25° ou 3 mm. As paredes foram verificadas separadamente e têm folga zero no início por projeto. Os 4,89 cm aparecem na travessia do corredor adjacente ao envelope do HIVE. Para duas incertezas combinadas de 2,5 cm de posição e 2,5° de rotação, desconte cerca de 3,86 cm das folgas nominais, antes de considerar a resolução amostral. Isso deixa as menores folgas à FLOWER de SECOND em cerca de 9,4 e 9,8 cm no cenário conservador. O teste em quadra deve medir o erro combinado de largada, odometria e orientação. Na própria pose de tiro de SECOND a folga conservadora à FLOWER continua acima de 10 cm.
 
-Estimativa óptica na pose final, câmera a 0,45 m do piso e 0,22 m para trás do centro: o centro virtual da abertura está a aproximadamente 47° de elevação em FIRST e 54° em SECOND. Os quatro marcadores físicos estão na face inferior. Projetando a faixa dos adesivos a partir da geometria nominal do cluster (centros laterais externos ±6,50 pol., marcadores de 3,25 pol., offsets 7,1874 e 5,622 pol., inclinação de 30°), o enquadramento vertical aproximado das extremidades é 37–41° em FIRST e 43–49° em SECOND. A extensão horizontal é de aproximadamente ±12° e ±16°, respectivamente, na câmera nivelada. São estimativas para especificar o ensaio. O código ainda configura CAMERA_PITCH = 0°. Uma câmera nivelada com campo vertical estreito pode perder todos os marcadores. Medir a inclinação real, verificar no preview em AMBOS os pontos (pré-alinhamento e tiro) e ajustar CAMERA_PITCH à montagem. O teste simulado injeta uma detecção válida; apenas o hardware pode comprovar enquadramento, oclusão, foco e estabilidade do cluster e o disparo real de quatro POLLEN.
+Em FIRST 2, a lateral de maior X fica 5,5 cm além da junta X=+1,2192 m. Em SECOND 1, a lateral de menor Y fica 5,5 cm além da junta Y=−1,2192 m. Em SECOND 2, a lateral de menor X fica 8,5 cm para o lado X negativo da junta X=0. As três largadas mantêm a face traseira contra a parede. BLUE aplica as mesmas referências giradas 180°.
 
-[Manual e CAD FIRST](https://ftc-resources.firstinspires.org/ftc/field) · [Clusters de AprilTags e condição da CELL](https://ftc-docs.firstinspires.org/en/latest/tech_tips/tech-tip-apriltag-clusters/tech-tip-apriltag-clusters.html)
+## Mira e verificação
 
-## Verificação nominal
+Odômetro e IMU conduzem todas as rotas SCORE à estação e calculam o heading traseiro em função da posição estimada. O disparo exige até 2,5 cm de erro de posição, até 2,5° de erro em relação à linha geométrica para a CELL e tempo reservado para estacionamento. A câmera pode corrigir apenas o heading e precisa de dois quadros coerentes do cluster esperado, com correção máxima de 1,5°. A leitura dura até 200 ms, com até 450 ms para o giro e mais 450 ms para recuperar a mira geométrica quando necessário, dentro do prazo de disparo. Sem leitura aproveitável, vale a mira geométrica. O Shooter opera com a mesma rotina.
 
-Os mapas foram gerados executando o Routes.java da branch com odometria ideal e detector simulado. O traçado registra cada giro e deslocamento, a pose no acionamento do Shooter e a última pose após o retorno. Verificados os 12 traçados contra as paredes e envelopes de obstáculos, com chassi orientado de 44 × 44 cm, amostras de no máximo 3 mm ou 0,25° e teste de interseção por eixos separadores. Foram conferidos o sentido do disparo, o alinhamento com a abertura e os destinos de PARK. Isso não mede derrapagem, tempo real, projeções fora do chassi, obstruções por POLLEN/aliado ou a balística. Ensaiar especialmente a margem da FLOWER, a visibilidade em SECOND e o arco de lançamento sob carga.
+As 12 configurações passaram em quatro cenários simulados: câmera desconectada, detecção coerente, câmera sem detecção e leitura fora do limite. Foram 48 percursos completos e 32 acionamentos simulados do Shooter. O teste verificou colisões pelos polígonos do chassi, a orientação de tiro, o limite de correção óptica e a pose final. Em SCORE_SECOND sem visão, a escolha da CELL elevada pressupõe que o aliado já virou o HIVE. A planta e a cinemática simulada não confirmam o estado físico do HIVE, o arco dos POLLEN, a calibração da câmera, a movimentação do aliado ou a precisão dos encoders e da IMU sob carga.
