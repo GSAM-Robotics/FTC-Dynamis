@@ -13,6 +13,8 @@ public class MainTeleOp extends OpMode {
     private Shooter shooter;
     private Intake intake;
 
+    private static final double TRIGGER_THRESHOLD = 0.5;
+
     private boolean activeIntake = false;
     private boolean lastRb = false;
     private boolean lastLb = false;
@@ -36,13 +38,8 @@ public class MainTeleOp extends OpMode {
         shooter.update();
 
         boolean currentLb = gamepad1.left_bumper;
-        boolean currentRb = gamepad1.right_bumper;
 
         if (currentLb && !lastLb) {
-            if (activeIntake) {
-                activeIntake = false;
-                intake.stop();
-            }
             shooter.launch();
         }
 
@@ -50,13 +47,19 @@ public class MainTeleOp extends OpMode {
 
         telemetry.addData("Shooter", shooter.isBusy() ? "MOVING" : "READY");
 
+        boolean currentRb = gamepad1.right_bumper;
+
         if (currentRb && !lastRb) {
             activeIntake = !activeIntake;
         }
 
         lastRb = currentRb;
 
-        if (activeIntake) {
+        boolean outtaking = gamepad1.right_trigger > TRIGGER_THRESHOLD;
+
+        if (outtaking) {
+            intake.outtake();
+        } else if (activeIntake) {
             intake.intake();
         } else {
             intake.stop();
@@ -64,7 +67,7 @@ public class MainTeleOp extends OpMode {
 
         telemetry.addData("Drive", drive);
         telemetry.addData("Turn", turn);
-        telemetry.addData("Intake", activeIntake);
+        telemetry.addData("Intake", outtaking ? "CUSPINDO" : (activeIntake ? "COLETANDO" : "PARADO"));
 
         telemetry.addData("Shooter Left", shooter.getLeftPosition());
         telemetry.addData("Shooter Right", shooter.getRightPosition());

@@ -22,7 +22,7 @@ public class Intake {
     public void intake() {
         setPower(INTAKE_POWER);
     }
-
+    public void outtake() {setPower(-INTAKE_POWER);}
     public void stop() {
         setPower(0.0);
     }
