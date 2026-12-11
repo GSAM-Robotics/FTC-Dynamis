@@ -55,7 +55,7 @@ public class Odometry {
     private Integer lastRightTicks = null;
     private double lastTheta = 0.0;
 
-    private static final double TURN_KP = 0, TURN_KI = 0, TURN_KD = 0;
+    private static final double TURN_KP = 1, TURN_KI = 0, TURN_KD = 0;
     private final PIDController turnPID = new PIDController(TURN_KP, TURN_KI, TURN_KD);
 
     private static final double DRIVE_KP = 0, DRIVE_KI = 0, DRIVE_KD = 0;
