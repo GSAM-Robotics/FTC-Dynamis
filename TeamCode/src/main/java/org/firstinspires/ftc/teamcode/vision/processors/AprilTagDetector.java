@@ -42,6 +42,18 @@ public class AprilTagDetector {
         return processor;
     }
 
+    public AprilTagClusterDetection scorable(String wanted) {
+        for (AprilTagDetection d : processor.getDetections()) {
+            if (!(d instanceof AprilTagClusterDetection) || d.ftcPose == null) continue;
+            AprilTagClusterDetection cluster = (AprilTagClusterDetection) d;
+            long age = System.nanoTime() - d.frameAcquisitionNanoTime;
+            if (wanted.equals(cluster.metadata.shortName) && cluster.percentClusterFound >= 75
+                    && Math.abs(d.ftcPose.roll) < 60 && age >= 0 && age < 200000000L)
+                return cluster;
+        }
+        return null;
+    }
+
     public List<String> getVisibleNames() {
         List<String> names = new ArrayList<>();
         for (AprilTagDetection d : processor.getDetections()) {
