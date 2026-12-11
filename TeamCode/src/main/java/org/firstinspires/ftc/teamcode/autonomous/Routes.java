@@ -16,9 +16,9 @@ public class Routes {
     static final double CELL_X = 0.4004, CELL_Y = -0.324;
     static final double LANE_Y = -1.00, PARK_Y = -1.48;
     static final double NEAR_SLOT = -0.58, FAR_SLOT = -1.16;
-    // Horizontal distance from robot centre (floor projection) to raised CELL centre.
-    private static final double FIRST_SHOOTING_DISTANCE = WALL - CELL_X;
-    private static final double SECOND_SHOOTING_DISTANCE = WALL + CELL_Y;
+    // Back away from the Scoring Side FLOWER before turning; rear axis points to the opening.
+    static final double SECOND_SHOT_X = -1.39;
+    static final double SECOND_AIM_OFFSET_DEG = 4.0;
     private static final double WALL_POSE_TOLERANCE = 0.015;
     // Camera origin in robot forward/left/up axes, metres. Upright camera.
     private static final double CAMERA_FORWARD = -0.22, CAMERA_LEFT = 0, CAMERA_HEIGHT = 0.45;
@@ -88,34 +88,31 @@ public class Routes {
         // Clear the wall before any turn. Route 2 joins the outside lane.
         odometry.driveDistance(one ? WALL - BAY_X : WALL + LANE_Y);
         if (!odometry.succeeded()) return;
-        if (!one && !go(side * ENTRY_X, LANE_Y)) return;
-        // FIRST uses the end wall. SECOND uses the alliance wall to clear the FLOWER.
-        double stageX = first ? BAY_X : -CELL_X;
-        double stageY = first ? CELL_Y : LANE_Y;
-        double wallHeading = first ? 0 : 270;
+        // Only SECOND 2 crosses the field. Stay in the lane until past the HIVE.
+        if (!one && !first && !go(-ENTRY_X, LANE_Y)) return;
+        double heading = Math.toRadians(first ? 0 : 180 - SECOND_AIM_OFFSET_DEG);
+        double ux = Math.cos(heading), uy = Math.sin(heading);
+        double shotX = first ? WALL : SECOND_SHOT_X;
+        double shotY = CELL_Y + (shotX - side * CELL_X) * uy / ux;
+        double stageX = side * BAY_X;
+        double stageY = shotY - (shotX - stageX) * uy / ux;
+        double wallHeading = Math.toDegrees(heading);
         boolean enteredWallApproach = false;
         if (tags != null) {
             odometry.setDeadline(scoreEnd);
-            boolean staged;
-            if (first) {
-                staged = go(stageX, one ? alliance * odometry.getPose().y : LANE_Y)
-                        && go(stageX, stageY);
-            } else {
-                staged = go(alliance * odometry.getPose().x, LANE_Y) && go(stageX, stageY);
-            }
+            boolean staged = go(stageX, stageY);
             boolean ready = false;
             if (staged && face(wallHeading) && align(first, true) && face(wallHeading)) {
                 Odometry.Pose pose = odometry.getPose();
-                double wallX = first ? CELL_X + FIRST_SHOOTING_DISTANCE : -CELL_X;
-                double wallY = first ? CELL_Y : CELL_Y - SECOND_SHOOTING_DISTANCE;
-                double lateralError = first ? pose.y - alliance*wallY : pose.x - alliance*wallX;
-                double travel = first ? wallX - alliance*pose.x : alliance*pose.y - wallY;
+                double dx = shotX - alliance*pose.x, dy = shotY - alliance*pose.y;
+                double lateralError = -uy*dx + ux*dy;
+                double travel = ux*dx + uy*dy;
                 if (Math.abs(lateralError) <= WALL_POSE_TOLERANCE && travel > 0 && active(scoreEnd)) {
                     enteredWallApproach = true;
                     odometry.driveDistance(travel);
                     ready = odometry.succeeded() && align(first, false);
                     pose = odometry.getPose();
-                    ready &= Math.hypot(pose.x-alliance*wallX, pose.y-alliance*wallY) <= WALL_POSE_TOLERANCE
+                    ready &= Math.hypot(pose.x-alliance*shotX, pose.y-alliance*shotY) <= WALL_POSE_TOLERANCE
                             && Math.abs(Math.IEEEremainder(pose.thetaDeg-wallHeading-(alliance<0?180:0),360)) <= 1;
                 }
             }
@@ -137,7 +134,7 @@ public class Routes {
         if (enteredWallApproach) {
             // Back away on the docking axis before permitting another turn.
             Odometry.Pose pose = odometry.getPose();
-            double retreat = first ? alliance*pose.x-stageX : stageY-alliance*pose.y;
+            double retreat = (alliance*pose.x-stageX)*ux + (alliance*pose.y-stageY)*uy;
             if (retreat > 0.01) {
                 odometry.driveDistance(-retreat);
                 if (!odometry.succeeded()) return;
