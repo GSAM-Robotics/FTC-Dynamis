@@ -10,17 +10,16 @@ public class Shooter {
 
     private static final int LAUNCH_TICKS = 101;
     private static final double LAUNCH_POWER = 1.0;
-    private static final double LAUNCH_TIMEOUT_S = 1.0;
 
     private static final double RETURN_POWER = 0.1;
     private static final double RETURN_MIN_POWER = 0.05;
     private static final int SLOW_ZONE_TICKS = 24;
     private static final int HOME_TOLERANCE_TICKS = 3;
-    private static final double RETURN_TIMEOUT_S = 5.0;
+    private static final double PROGRESS_WINDOW_S = 0.8;
+    private static final int MIN_PROGRESS_TICKS = 2;
 
     private static final double SYNC_GAIN = 0.002; // power per tick of skew
     private static final double MAX_TRIM = 0.015;
-    private static final int CRITICAL_SKEW_TICKS = 12;
     private static final double SETTLE_S = 0.10;
 
     private enum State { IDLE, LAUNCHING, RETURNING, FAULT }
@@ -34,7 +33,7 @@ public class Shooter {
     private final ElapsedTime cycle = new ElapsedTime();
     private double lastCycleSeconds, settledSince = -1;
     private String fault = "";
-    private boolean correctingOvershoot;
+    private int previousLeft, previousRight;
 
     public Shooter(HardwareMap hardwareMap) {
         leftMotor = hardwareMap.get(DcMotor.class, "catapultLeft");
@@ -55,35 +54,69 @@ public class Shooter {
     }
 
     public void launch() {
-        if (state != State.IDLE) {
-            return;
-        }
-
-        if (!atHome(getLeftPosition() - leftHome, getRightPosition() - rightHome)) {
-            fail("Catapult outside home before launch");
-            return;
-        }
+        if (isBusy()) return;
+        int left = getLeftPosition() - leftHome, right = getRightPosition() - rightHome;
         cycle.reset();
         settledSince = -1;
-        correctingOvershoot = false;
-        state = State.LAUNCHING;
+        fault = "";
+        resetProgress(left, right);
+        if (atHome(left, right)) {
+            state = State.LAUNCHING;
+            setPower(LAUNCH_POWER);
+        } else {
+            // A fresh request away from home only retries the return.
+            state = State.RETURNING;
+            updateReturn(left, right);
+        }
+    }
+
+    private void resetProgress(int left, int right) {
+        previousLeft = left;
+        previousRight = right;
         timer.reset();
-        setPower(LAUNCH_POWER);
     }
 
     public void update() {
         if (!isBusy()) return;
-        int right = rightMotor.getCurrentPosition() - rightHome;
-        if (state == State.LAUNCHING) {
-            if (right < LAUNCH_TICKS && timer.seconds() < LAUNCH_TIMEOUT_S) return;
-            state = State.RETURNING;
-            timer.reset();
-            if (Math.min(getLeftPosition() - leftHome, right) <= HOME_TOLERANCE_TICKS) {
-                fail("No confirmed outbound encoder travel");
+        int left = getLeftPosition() - leftHome, right = getRightPosition() - rightHome;
+        if (state == State.LAUNCHING && right >= LAUNCH_TICKS) {
+            if (left < MIN_PROGRESS_TICKS) {
+                fail("No left encoder travel on launch");
                 return;
             }
+            state = State.RETURNING;
+            resetProgress(left, right);
         }
-        updateReturn(getLeftPosition() - leftHome, right);
+        if (state == State.RETURNING && atHome(left, right)) {
+            setPower(0);
+            if (settledSince < 0) settledSince = cycle.seconds();
+            if (cycle.seconds() - settledSince >= SETTLE_S) {
+                lastCycleSeconds = cycle.seconds();
+                state = State.IDLE;
+            }
+            resetProgress(left, right);
+            return;
+        }
+        settledSince = -1;
+        if (timer.seconds() >= PROGRESS_WINDOW_S) {
+            boolean progressing;
+            if (state == State.LAUNCHING) {
+                progressing = left - previousLeft >= MIN_PROGRESS_TICKS
+                        && right - previousRight >= MIN_PROGRESS_TICKS;
+            } else {
+                int previousError = Math.max(Math.abs(previousLeft), Math.abs(previousRight));
+                int error = Math.max(Math.abs(left), Math.abs(right));
+                progressing = previousError - error >= MIN_PROGRESS_TICKS
+                        && (Math.abs(left) <= HOME_TOLERANCE_TICKS || left != previousLeft)
+                        && (Math.abs(right) <= HOME_TOLERANCE_TICKS || right != previousRight);
+            }
+            if (!progressing) {
+                fail("Insufficient encoder progress");
+                return;
+            }
+            resetProgress(left, right);
+        }
+        if (state == State.RETURNING) updateReturn(left, right);
     }
 
     private boolean atHome(int left, int right) {
@@ -91,36 +124,13 @@ public class Shooter {
     }
 
     private void updateReturn(int left, int right) {
-        double elapsed = timer.seconds();
         int skew = left - right;
-        if (elapsed >= RETURN_TIMEOUT_S) {
-            fail("Return timed out");
-        } else if (Math.abs(skew) >= CRITICAL_SKEW_TICKS) {
-            fail("Critical encoder skew");
-        } else if (atHome(left, right)) {
-            setPower(0);
-            if (settledSince < 0) settledSince = elapsed;
-            if (elapsed - settledSince >= SETTLE_S) {
-                lastCycleSeconds = cycle.seconds();
-                state = State.IDLE;
-            }
-        } else {
-            settledSince = -1;
-            // Both shafts must have a common direction toward the home window.
-            int low = Math.min(left, right), high = Math.max(left, right);
-            boolean overshot = low < -HOME_TOLERANCE_TICKS;
-            if ((overshot && high > HOME_TOLERANCE_TICKS) || (!overshot && correctingOvershoot)) {
-                fail("No stable shared return direction");
-                return;
-            }
-            correctingOvershoot |= overshot;
-            double base = overshot ? RETURN_MIN_POWER : -returnPower(high);
-            double trim = Math.max(-MAX_TRIM, Math.min(MAX_TRIM, skew * SYNC_GAIN));
-            // Derate the leading motor only. Both commands retain the common sign.
-            double sign = Math.signum(base);
-            leftMotor.setPower(base - sign * Math.max(0, sign * trim));
-            rightMotor.setPower(base - sign * Math.max(0, -sign * trim));
-        }
+        int remaining = Math.abs(left) > Math.abs(right) ? left : right;
+        double sign = remaining > 0 ? -1 : 1;
+        double base = returnPower(Math.abs(remaining));
+        double trim = Math.max(-MAX_TRIM, Math.min(MAX_TRIM, sign * skew * SYNC_GAIN));
+        leftMotor.setPower(sign * (base - Math.max(0, trim)));
+        rightMotor.setPower(sign * (base - Math.max(0, -trim)));
     }
 
     private void fail(String message) {
