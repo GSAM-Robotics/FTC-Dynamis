@@ -16,11 +16,14 @@ public class Routes {
     static final double CELL_X = 0.4004, CELL_Y = -0.324;
     static final double LANE_Y = -1.00, PARK_Y = -1.48;
     static final double NEAR_SLOT = -0.58, FAR_SLOT = -1.16;
-    // Keep room beside the FLOWER and for small heading corrections in either alliance.
-    static final double FIRST_SHOT_X = 1.46, SECOND_SHOT_X = -1.27;
+    // Wall clearance is measured from the nearest corner of the oriented chassis.
+    private static final double FIRST_WALL_GAP = (WALL - 1.46) / 2;
+    private static final double SECOND_WALL_GAP = (HALF_FIELD - 1.27
+            - HALF_ROBOT * (Math.cos(Math.toRadians(4)) + Math.sin(Math.toRadians(4)))) / 2;
+    private static final double SECOND_STAGE_X = -1.19;
     static final double FLOWER_START_OFFSET = 0.055;
     static final double SECOND_ROUTE_TWO_START_X = 0.135;
-    static final double SECOND_AIM_OFFSET_DEG = 4.0;
+    static final double SECOND_AIM_OFFSET_DEG = 14.0;
     private static final double SHOT_POSITION_TOLERANCE = 0.025;
     // Camera origin in robot forward/left/up axes, metres. Upright camera.
     private static final double CAMERA_FORWARD = -0.22, CAMERA_LEFT = 0;
@@ -88,32 +91,56 @@ public class Routes {
         if (!odometry.succeeded()) return;
         // Only SECOND 2 crosses the field. Stay in the lane until past the HIVE.
         if (!one && !first && !go(-ENTRY_X, LANE_Y)) return;
-        double shotX = first ? FIRST_SHOT_X : SECOND_SHOT_X;
+        double aimOffset = Math.toRadians(first ? 0 : SECOND_AIM_OFFSET_DEG);
+        double shotHeading = first ? 0 : 180 - SECOND_AIM_OFFSET_DEG;
+        double heading = Math.toRadians(shotHeading);
+        double forwardX = Math.cos(heading), forwardY = Math.sin(heading);
+        double chassisReach = HALF_ROBOT * (Math.cos(aimOffset) + Math.sin(aimOffset));
+        double shotX = side * (HALF_FIELD - chassisReach - (first ? FIRST_WALL_GAP : SECOND_WALL_GAP));
         double cellX = side * CELL_X;
-        double shotY = first ? CELL_Y : CELL_Y + (cellX - shotX)
-                * Math.tan(Math.toRadians(SECOND_AIM_OFFSET_DEG));
+        double shotY = CELL_Y + (cellX - shotX) * Math.tan(aimOffset);
+        double approachX = first ? BAY_X : SECOND_STAGE_X;
+        double approachY = shotY - (shotX - approachX) * forwardY / forwardX;
         long shotDeadline = scoreEnd - (long)(CYCLE_SECONDS * 1e9);
         odometry.setDeadline(shotDeadline);
-        boolean reachedShot = go(shotX, shotY);
-        if (reachedShot) {
-            double nominalHeading = aimHeading(cellX);
-            if (turnTo(nominalHeading) && active(shotDeadline)) {
-                long assistDeadline = shotDeadline - VISION_TURN_NS;
-                assistAim(first, nominalHeading, assistDeadline);
+        double approachHeading = shotHeading + (alliance < 0 ? 180 : 0);
+        boolean approachedWall = false;
+        if (go(approachX, approachY) && turnTo(approachHeading) && active(shotDeadline)) {
+            Odometry.Pose pose = odometry.getPose();
+            double dx = shotX - alliance * pose.x, dy = shotY - alliance * pose.y;
+            double travel = dx * forwardX + dy * forwardY;
+            double crossTrack = dy * forwardX - dx * forwardY;
+            if (travel > 0 && Math.abs(crossTrack) <= SHOT_POSITION_TOLERANCE) {
+                approachedWall = true;
+                odometry.driveDistance(travel);
                 odometry.update();
-                Odometry.Pose pose = odometry.getPose();
-                boolean onTarget = Math.hypot(pose.x - alliance * shotX, pose.y - alliance * shotY)
-                        <= SHOT_POSITION_TOLERANCE
-                        && Math.abs(Math.IEEEremainder(pose.thetaDeg - aimHeading(cellX), 360))
-                        <= SHOT_HEADING_TOLERANCE;
-                if (onTarget && active(shotDeadline)) launch();
+                if (odometry.succeeded() && shotPoseValid(shotX, shotY, cellX) && active(shotDeadline)) {
+                    assistAim(first, aimHeading(cellX), shotDeadline - VISION_TURN_NS);
+                    odometry.update();
+                    if (shotPoseValid(shotX, shotY, cellX) && active(shotDeadline)) launch();
+                }
             }
         }
         odometry.setDeadline(end);
-        // Rejoin the parking lane from inside the Audience Side corner clearance.
-        odometry.update();
-        if (first && alliance * odometry.getPose().x > BAY_X + 0.04 && !go(BAY_X, CELL_Y)) return;
+        if (approachedWall) {
+            // Reverse out of the wall corridor before any full turn.
+            Odometry.Pose pose = odometry.getPose();
+            double retreat = (alliance * pose.x - approachX) * forwardX
+                    + (alliance * pose.y - approachY) * forwardY;
+            if (retreat > 0.01) {
+                odometry.driveDistance(-retreat);
+                if (!odometry.succeeded()) return;
+            }
+        }
         park(first);
+    }
+
+    private boolean shotPoseValid(double shotX, double shotY, double cellX) {
+        Odometry.Pose pose = odometry.getPose();
+        return Math.hypot(pose.x - alliance * shotX, pose.y - alliance * shotY)
+                <= SHOT_POSITION_TOLERANCE
+                && Math.abs(Math.IEEEremainder(pose.thetaDeg - aimHeading(cellX), 360))
+                <= SHOT_HEADING_TOLERANCE;
     }
 
     private double aimHeading(double redCellX) {
@@ -190,7 +217,7 @@ public class Routes {
         Odometry.Pose pose = odometry.getPose();
         double x = alliance*pose.x, y = alliance*pose.y;
         // Exit the shooting bay on its own side before crossing behind the HIVE.
-        if (Math.abs(x) > 1.48 || y > -0.20 || y < -1.48 ||
+        if (Math.abs(x) > 1.48 || y > 0 || y < -1.48 ||
                 (y > LANE_Y + 0.05 && Math.abs(x) < 0.94)) return;
         if (!go(x, LANE_Y)) return;
         double slot = first ? NEAR_SLOT : FAR_SLOT;
