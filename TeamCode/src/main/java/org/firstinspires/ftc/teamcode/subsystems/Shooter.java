@@ -6,7 +6,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 public class Shooter {
 
-    private static final int LAUNCH_TICKS = 60;
+    private static final int LAUNCH_TICKS = 101;
     private static final double LAUNCH_POWER = 1.0;
     private static final double LAUNCH_TIMEOUT_S = 1.0;
 
