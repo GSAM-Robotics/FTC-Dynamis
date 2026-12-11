@@ -9,7 +9,7 @@ import org.firstinspires.ftc.robotcore.external.Telemetry;
 public class Shooter {
 
     private static final int LAUNCH_TICKS = 101;
-    private static final double LAUNCH_POWER = 1.0;
+    private static final double LAUNCH_POWER = 0.7;
 
     private static final double RETURN_POWER = 0.1;
     private static final double RETURN_MIN_POWER = 0.05;
