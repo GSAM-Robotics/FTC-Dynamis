@@ -6,6 +6,10 @@ public class AutonomousConfig {
 
     private final LinearOpMode opMode;
 
+    public enum Strategy { PARK_ONLY, SCORE_FIRST, SCORE_SECOND, TEST }
+    private Strategy strategy = Strategy.PARK_ONLY;
+    public Strategy strategy() { return strategy; }
+
     private boolean isBlue = false;
     private int route = 1;
 
@@ -34,7 +38,7 @@ public class AutonomousConfig {
             }
 
             if (down && !lastDown) {
-                selectedOption = Math.min(1, selectedOption + 1);
+                selectedOption = Math.min(2, selectedOption + 1);
             }
 
             if ((left && !lastLeft) || (right && !lastRight)) {
@@ -44,6 +48,11 @@ public class AutonomousConfig {
                 }
 
                 if (selectedOption == 1) {
+                    Strategy[] options = Strategy.values();
+                    int direction = left && !lastLeft ? -1 : 1;
+                    strategy = options[(strategy.ordinal() + direction + options.length) % options.length];
+                }
+                if (selectedOption == 2 && strategy != Strategy.TEST) {
                     route = route == 1 ? 2 : 1;
                 }
             }
@@ -54,6 +63,8 @@ public class AutonomousConfig {
             lastRight = right;
 
             opMode.telemetry.addLine("AUTONOMOUS CONFIG");
+            if (org.firstinspires.ftc.teamcode.control.Odometry.needsCalibration())
+                opMode.telemetry.addLine("Calibrate motion PID: zero gains");
 
             opMode.telemetry.addData(
                     selectedOption == 0 ? "> Alliance" : "Alliance",
@@ -61,10 +72,15 @@ public class AutonomousConfig {
             );
 
             opMode.telemetry.addData(
-                    selectedOption == 1 ? "> Route" : "Route",
-                    route
+                    selectedOption == 2 ? "> Route" : "Route",
+                    strategy == Strategy.TEST ? "N/A" : route
             );
 
+            opMode.telemetry.addData(selectedOption == 1 ? "> Strategy" : "Strategy", strategy);
+            if (strategy != Strategy.TEST) {
+                double[] s = Routes.start(this);
+                opMode.telemetry.addData("Start (m, m, deg)", "%.4f %.4f %.0f", s[0], s[1], s[2]);
+            } else opMode.telemetry.addLine("TEST: clear rotation area");
             opMode.telemetry.update();
             opMode.idle();
         }

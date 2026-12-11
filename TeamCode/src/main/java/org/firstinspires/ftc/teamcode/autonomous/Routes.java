@@ -1,170 +1,239 @@
 package org.firstinspires.ftc.teamcode.autonomous;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
-import com.qualcomm.robotcore.util.ElapsedTime;
-import com.qualcomm.robotcore.util.Range;
-
 import org.firstinspires.ftc.teamcode.control.Odometry;
 import org.firstinspires.ftc.teamcode.subsystems.Drivetrain;
 import org.firstinspires.ftc.teamcode.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.vision.processors.AprilTagDetector;
+import org.firstinspires.ftc.vision.apriltag.AprilTagClusterDetection;
+import static org.firstinspires.ftc.teamcode.autonomous.AutonomousConfig.Strategy.*;
 
 public class Routes {
-
-    private final LinearOpMode opMode;
-    private final Odometry odometry;
-    private final Drivetrain drivetrain;
-    private final Shooter shooter;
-    private final AprilTagDetector aprilTags;
-    private final AutonomousConfig config;
-
-    private static final double ROBOT_WIDTH = 0.44;
-    private static final double ROBOT_LENGTH = 0.44;
-
-    private static final double DETECT_TIMEOUT_S = 2.0;
-    private static final double SEARCH_POWER = 0.20;
-    private static final double SEARCH_TIMEOUT_S = 3.0;
-
+    static final double HALF_FIELD = 1.8288, HALF_ROBOT = 0.22;
+    static final double TILE = 0.6096;
+    static final double BAY_X = 1.32, ENTRY_X = 1.12;
+    static final double WALL = HALF_FIELD - HALF_ROBOT;
+    static final double CELL_X = 0.4004, CELL_Y = -0.324;
+    static final double LANE_Y = -1.00, PARK_Y = -1.48;
+    static final double NEAR_SLOT = -0.58, FAR_SLOT = -1.16;
+    // Horizontal distance from robot centre (floor projection) to raised CELL centre.
+    private static final double SHOOTING_DISTANCE = 0.0;
+    // Camera origin in robot forward/left/up axes, metres. Upright camera.
+    private static final double CAMERA_FORWARD = -0.22, CAMERA_LEFT = 0, CAMERA_HEIGHT = 0.45;
+    private static final double CAMERA_PITCH = 0, CAMERA_YAW = 180, SHOOTER_YAW = 180;
+    private static final double CLUSTER_TO_CELL_FORWARD = 0, CLUSTER_TO_CELL_LEFT = 0;
+    private static final double AIM_DEG = 2;
+    private static final double MAX_ALIGN_DEG = 8, MAX_ALIGN_METRES = 0.07;
     private static final double TURN_GAIN = 0.015;
-    private static final double MAX_TURN = 0.30;
-    private static final double MIN_TURN = 0.12;
-    private static final double ALIGN_TOLERANCE_DEG = 2.0;
-    private static final double ALIGN_STABLE_S = 0.25;
-    private static final double ALIGN_TIMEOUT_S = 3.0;
-    private static final double LOST_TAG_TIMEOUT_S = 0.5;
+    private static final double MATCH_SECONDS = 29.5, PARK_RESERVE = 11;
+    private static final double CYCLE_SECONDS = 6.1;
+    // Enable only after surveying the cluster origin in its stable raised state.
+    private static final boolean SURVEYED_RAISED_CELL = false;
 
-    private static final int SHOTS = 1;
-    private static final double SHOT_TIMEOUT_S = 6.0;
+    private final LinearOpMode op;
+    private final Odometry odometry;
+    private final Drivetrain drive;
+    private final Shooter shooter;
+    private final AprilTagDetector tags;
+    private final AutonomousConfig config;
+    private final int alliance;
+    private long end, scoreEnd;
 
-    private AprilTagDetector.Target target = null;
-
-    public Routes(LinearOpMode opMode, Odometry odometry, Drivetrain drivetrain,
-                  Shooter shooter, AprilTagDetector aprilTags, AutonomousConfig config) {
-        this.opMode = opMode;
+    public Routes(LinearOpMode op, Odometry odometry, Drivetrain drive, Shooter shooter,
+                  AprilTagDetector tags, AutonomousConfig config) {
+        this.op = op;
         this.odometry = odometry;
-        this.drivetrain = drivetrain;
+        this.drive = drive;
         this.shooter = shooter;
-        this.aprilTags = aprilTags;
+        this.tags = tags;
         this.config = config;
+        alliance = config.isBlue() ? -1 : 1;
     }
 
-    public void execute() {
-        if (config.getRoute() == 1) {
-            route1();
-        } else {
-            route2();
+    static double[] start(AutonomousConfig c) {
+        boolean one = c.getRoute() == 1;
+        double[] s;
+        switch (c.strategy()) {
+            case SCORE_FIRST: s = one ? new double[]{WALL,-0.5*TILE,180} : new double[]{2*TILE-HALF_ROBOT,-WALL,90}; break;
+            case SCORE_SECOND: s = one ? new double[]{-WALL,-2*TILE+HALF_ROBOT,0} : new double[]{HALF_ROBOT,-WALL,90}; break;
+            case PARK_ONLY: s = one ? new double[]{-0.5*TILE,-WALL,90} : new double[]{-WALL,-2.5*TILE,0}; break;
+            default: throw new IllegalArgumentException("TEST has no field pose");
         }
-    }
-
-    private void turn(double angle) {
-        if (config.isBlue()) angle = -angle;
-
-        if (angle > 0) {
-            odometry.turnLeft(angle);
-        } else if (angle < 0) {
-            odometry.turnRight(-angle);
+        if (c.isBlue()) {
+            s[0] *= -1;
+            s[1] *= -1;
+            s[2] = (s[2] + 180) % 360;
         }
+        return s;
     }
 
-    private void route1() {
-        boolean found = detectTag();
-
-        if (found && alignToTag()) {
-            shoot(SHOTS);
-        } else {
-            status("Tag not found: skipping shooter phase");
-        }
-
-        park();
-    }
-
-    private void route2() {
-
-    }
-
-    private boolean detectTag() {
-        ElapsedTime timer = new ElapsedTime();
-
-        while (opMode.opModeIsActive() && timer.seconds() < DETECT_TIMEOUT_S) {
-            target = aprilTags.getAllianceTarget(config.isBlue());
-            if (target != null) return true;
-            status("Looking for tag (stopped)");
+    public void execute(long matchStart) {
+        end = matchStart + (long)(MATCH_SECONDS * 1e9);
+        scoreEnd = end - (long)(PARK_RESERVE * 1e9);
+        odometry.setDeadline(end);
+        if (config.strategy() == TEST) { test(); return; }
+        double[] s = start(config);
+        odometry.setPose(s[0],s[1],s[2]);
+        boolean one = config.getRoute() == 1;
+        if (config.strategy() == PARK_ONLY) {
+            odometry.driveDistance(one ? WALL + PARK_Y : WALL + FAR_SLOT);
+            if (one && odometry.succeeded()) go(NEAR_SLOT, PARK_Y);
+            return;
         }
 
-        double dir = config.isBlue() ? -1 : 1;
-        timer.reset();
-        while (opMode.opModeIsActive() && timer.seconds() < SEARCH_TIMEOUT_S) {
-            target = aprilTags.getAllianceTarget(config.isBlue());
-            if (target != null) {
-                drivetrain.stop();
-                return true;
+        boolean first = config.strategy() == SCORE_FIRST;
+        int side = first ? 1 : -1;
+        // Clear the wall before any turn. Route 2 joins the outside lane.
+        odometry.driveDistance(one ? WALL - BAY_X : WALL + LANE_Y);
+        if (!odometry.succeeded()) return;
+        if (!one && !go(side * ENTRY_X, LANE_Y)) return;
+        double station = CELL_X + SHOOTING_DISTANCE;
+        // Hold all rotations and short vision corrections outside the frame envelope.
+        if (tags != null && SHOOTING_DISTANCE > 0 && station >= 1.04 && station <= 1.32) {
+            odometry.setDeadline(scoreEnd);
+            boolean reached = go(side * station, one ? alliance * odometry.getPose().y : LANE_Y)
+                    && go(side * station, CELL_Y)
+                    && face((first ? 180 : 0) - SHOOTER_YAW);
+            if (reached && align(first) && active(scoreEnd - (long)(CYCLE_SECONDS * 1e9))) {
+                shooter.launch();
+                long stop = Math.min(scoreEnd, System.nanoTime() + (long)(CYCLE_SECONDS * 1e9));
+                while (active(stop) && shooter.isBusy()) { shooter.update(); op.idle(); }
+                shooter.stop();
             }
-            drivetrain.setPower(-SEARCH_POWER * dir, SEARCH_POWER * dir);
-            status("Looking for tag (spinning)");
         }
-
-        drivetrain.stop();
-        return false;
+        odometry.setDeadline(end);
+        park(first);
     }
 
-    private boolean alignToTag() {
-        ElapsedTime timer = new ElapsedTime();
-        ElapsedTime stable = new ElapsedTime();
-        ElapsedTime sinceSeen = new ElapsedTime();
+    private void test() { odometry.turnRight(90); }
 
-        while (opMode.opModeIsActive() && timer.seconds() < ALIGN_TIMEOUT_S) {
-            AprilTagDetector.Target t = aprilTags.getAllianceTarget(config.isBlue());
+    private boolean active(long limit) { return op.opModeIsActive() && System.nanoTime() < limit; }
 
-            if (t == null) {
-                drivetrain.stop();
-                if (sinceSeen.seconds() > LOST_TAG_TIMEOUT_S) return false;
-                continue;
+    private boolean face(double redDegrees) {
+        return turnTo(redDegrees + (alliance < 0 ? 180 : 0));
+    }
+
+    private boolean turnTo(double globalDegrees) {
+        double delta = Math.IEEEremainder(globalDegrees - odometry.getPose().thetaDeg, 360);
+        if (Math.abs(delta) <= 1) return true;
+        if (delta > 0) odometry.turnLeft(delta); else odometry.turnRight(-delta);
+        return odometry.succeeded();
+    }
+
+    // RED-frame conservative footprints (m), reflected by half a turn for BLUE.
+    private static final double[][] OBSTACLES = {
+        {-0.66, 0.66, -0.64, 0.64}, {1.64, 1.83, -1.83, -1.19},
+        {0.50, 0.69, -1.83, -1.65}, {-1.83, -1.65, -0.69, -0.50}
+    };
+
+    private boolean clearance(double x, double y, double radius) {
+        if (Math.max(Math.abs(x), Math.abs(y)) + radius >= HALF_FIELD) return false;
+        for (int sign : new int[]{1,-1}) {
+            for (double[] box : OBSTACLES) {
+                double dx = Math.max(0, Math.max(box[0]-sign*x, sign*x-box[1]));
+                double dy = Math.max(0, Math.max(box[2]-sign*y, sign*y-box[3]));
+                if (Math.hypot(dx,dy) <= radius) return false;
             }
-            sinceSeen.reset();
-            target = t;
-
-            double error = t.bearing;
-
-            if (Math.abs(error) <= ALIGN_TOLERANCE_DEG) {
-                drivetrain.stop();
-                if (stable.seconds() >= ALIGN_STABLE_S) return true;
-            } else {
-                stable.reset();
-                double power = Range.clip(Math.abs(error) * TURN_GAIN, MIN_TURN, MAX_TURN);
-                power *= Math.signum(error);
-                drivetrain.setPower(-power, power);
-            }
-
-            opMode.telemetry.addData("Target", t.name);
-            opMode.telemetry.addData("Bearing", "%.1f degrees", t.bearing);
-            opMode.telemetry.addData("Distance", "%.1f pol", t.range);
-            opMode.telemetry.update();
         }
-
-        drivetrain.stop();
-        return false;
+        return true;
     }
 
-    private void shoot(int shots) {
-        for (int i = 0; i < shots && opMode.opModeIsActive(); i++) {
-            shooter.launch();
-            ElapsedTime timer = new ElapsedTime();
-
-            while (opMode.opModeIsActive() && shooter.isBusy() && timer.seconds() < SHOT_TIMEOUT_S) {
-                shooter.update();
-                status("Shooting " + (i + 1) + "/" + shots);
-            }
-            shooter.stop();
+    private boolean go(double redX, double redY) {
+        odometry.update();
+        Odometry.Pose pose = odometry.getPose();
+        double dx = alliance * redX - pose.x, dy = alliance * redY - pose.y;
+        double distance = Math.hypot(dx,dy);
+        if (distance <= 0.015) return true;
+        int steps = (int)Math.ceil(distance / 0.01);
+        // Inflate the circumscribed disk by half the sample spacing.
+        double radius = Math.sqrt(2)*HALF_ROBOT + 0.005;
+        for (int i = 0; i <= steps; i++) {
+            double t = (double)i / steps;
+            if (!clearance(alliance*(pose.x+t*dx), alliance*(pose.y+t*dy),radius)) return false;
         }
+        if (!turnTo(Math.toDegrees(Math.atan2(dy,dx)))) return false;
+        odometry.driveDistance(distance);
+        odometry.update();
+        return odometry.succeeded() && Math.hypot(alliance*redX-odometry.getPose().x,
+                alliance*redY-odometry.getPose().y) <= 0.04;
     }
 
-    private void park() {
-        // TODO: rota de estacionamento.
+    private void park(boolean first) {
+        odometry.update();
+        Odometry.Pose pose = odometry.getPose();
+        double x = alliance*pose.x, y = alliance*pose.y;
+        // Exit the shooting bay on its own side before crossing behind the HIVE.
+        if (Math.abs(x) > 1.48 || y > -0.20 || y < -1.48 ||
+                (y > LANE_Y + 0.05 && Math.abs(x) < 0.94)) return;
+        if (!go(x, LANE_Y)) return;
+        double slot = first ? NEAR_SLOT : FAR_SLOT;
+        if (go(slot, LANE_Y)) go(slot, PARK_Y);
     }
 
-    private void status(String msg) {
-        opMode.telemetry.addData("Status", msg);
-        opMode.telemetry.addData("Looking", aprilTags.getVisibleNames());
-        opMode.telemetry.update();
+    private boolean align(boolean first) {
+        String name = (config.isBlue() ? "BLUE " : "RED ") +
+                ((first != config.isBlue()) ? "AUDIENCE" : "SCORING");
+        long limit = Math.min(scoreEnd - (long)(CYCLE_SECONDS*1e9),
+                System.nanoTime() + (first ? 3L : 5L)*1000000000L);
+        Odometry.Pose initial = odometry.getPose();
+        long lastFrame = 0, stableStart = 0;
+        int count = 0;
+        try {
+            while (active(limit)) {
+                odometry.update();
+                AprilTagClusterDetection d = tags.scorable(name);
+                if (d == null) {
+                    drive.stop(); count = 0; op.idle(); continue;
+                }
+                if (d.frameAcquisitionNanoTime == lastFrame) { op.idle(); continue; }
+                if (d.frameAcquisitionNanoTime - lastFrame > 200000000L) count = 0;
+                lastFrame = d.frameAcquisitionNanoTime;
+                double pitch = Math.toRadians(CAMERA_PITCH), yaw = Math.toRadians(CAMERA_YAW);
+                double f = 0.0254*(d.ftcPose.y*Math.cos(pitch) - d.ftcPose.z*Math.sin(pitch));
+                double l = -0.0254*d.ftcPose.x;
+                double forward = CAMERA_FORWARD + f*Math.cos(yaw) - l*Math.sin(yaw);
+                double left = CAMERA_LEFT + f*Math.sin(yaw) + l*Math.cos(yaw);
+                double approach = Math.toRadians((first ? 180 : 0) + (alliance < 0 ? 180 : 0));
+                double axis = approach - odometry.getPose().thetaRad;
+                forward += CLUSTER_TO_CELL_FORWARD*Math.cos(axis) - CLUSTER_TO_CELL_LEFT*Math.sin(axis);
+                left += CLUSTER_TO_CELL_FORWARD*Math.sin(axis) + CLUSTER_TO_CELL_LEFT*Math.cos(axis);
+                double angle = Math.IEEEremainder(Math.toDegrees(Math.atan2(left,forward))-SHOOTER_YAW,360);
+                Odometry.Pose pose = odometry.getPose();
+                if (!Double.isFinite(angle) || !(d.ftcPose.y > 0) || Math.abs(angle)>MAX_ALIGN_DEG ||
+                        Math.hypot(pose.x-initial.x,pose.y-initial.y)>MAX_ALIGN_METRES ||
+                        Math.abs(Math.IEEEremainder(pose.thetaDeg-initial.thetaDeg,360))>MAX_ALIGN_DEG) return false;
+                if (Math.abs(angle)<=AIM_DEG) {
+                    drive.stop();
+                    if (count++ == 0) stableStart = lastFrame;
+                    if (count >= 3 && lastFrame-stableStart >= 250000000L) {
+                        if (SURVEYED_RAISED_CELL) {
+                            // In the stable upright state the cluster's +X baseline is horizontal.
+                            // Convert its first rotation-matrix column from optical right/down/forward.
+                            if (d.rawPose != null) {
+                                double right = d.rawPose.R.get(0,0);
+                                double down = d.rawPose.R.get(1,0);
+                                double opticalForward = d.rawPose.R.get(2,0);
+                                double levelForward = opticalForward*Math.cos(pitch) + down*Math.sin(pitch);
+                                double relativeAxis = yaw + Math.atan2(-right,levelForward);
+                                double heading = approach - Math.PI/2 - relativeAxis;
+                                double c = Math.cos(heading), s = Math.sin(heading);
+                                double x = alliance*(first ? CELL_X : -CELL_X) - forward*c + left*s;
+                                double y = alliance*CELL_Y - forward*s - left*c;
+                                if (Math.hypot(x-pose.x,y-pose.y)<=0.08 &&
+                                        Math.abs(Math.IEEEremainder(Math.toDegrees(heading)-pose.thetaDeg,360))<=5)
+                                    odometry.setPose(x,y,Math.toDegrees(heading));
+                            }
+                        }
+                        return true;
+                    }
+                } else {
+                    count = 0;
+                    double turn = angle*TURN_GAIN;
+                    drive.setPower(-turn, turn);
+                }
+                op.idle();
+            }
+            return false;
+        } finally { drive.stop(); odometry.update(); }
     }
 }

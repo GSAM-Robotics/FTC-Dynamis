@@ -4,6 +4,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.IMU;
+import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 
 import org.firstinspires.ftc.teamcode.control.Odometry;
 import org.firstinspires.ftc.teamcode.autonomous.AutonomousConfig;
@@ -15,6 +16,7 @@ import org.firstinspires.ftc.teamcode.vision.VisionSubsystem;
 @Autonomous(name = "MainAutonomous")
 public class MainAutonomous extends LinearOpMode {
 
+    private static final double WHEEL_RADIUS_M = 0.045, TICKS_PER_REVOLUTION = 560.0;
     private Drivetrain drivetrain;
     private Shooter shooter;
     private AutonomousConfig config;
@@ -32,29 +34,34 @@ public class MainAutonomous extends LinearOpMode {
         imu = hardwareMap.get(IMU.class, "imu");
 
         drivetrain = new Drivetrain(hardwareMap);
-        shooter = new Shooter(hardwareMap);
-        vision = new VisionSubsystem(hardwareMap);
+        imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(
+                RevHubOrientationOnRobot.LogoFacingDirection.UP, RevHubOrientationOnRobot.UsbFacingDirection.FORWARD)));
         odometry = new Odometry(leftMotor, rightMotor, imu, drivetrain,
                 this,
-                0.045,
-                560.0
+                WHEEL_RADIUS_M,
+                TICKS_PER_REVOLUTION
         );
         config = new AutonomousConfig(this);
-        routes = new Routes(this, odometry, drivetrain, shooter, vision.getAprilTags(), config);
+        try {
+            config.selectConfiguration();
 
-        config.selectConfiguration();
+            waitForStart();
 
-        waitForStart();
+            if (isStopRequested()) return;
+            long startTime = System.nanoTime();
+            if (config.strategy() == AutonomousConfig.Strategy.SCORE_FIRST ||
+                    config.strategy() == AutonomousConfig.Strategy.SCORE_SECOND) {
+                shooter = new Shooter(hardwareMap);
+                try { vision = new VisionSubsystem(hardwareMap); }
+                catch (RuntimeException e) { telemetry.log().add("Camera unavailable: " + e.getMessage()); }
+            }
+            routes = new Routes(this, odometry, drivetrain, shooter, vision == null ? null : vision.getAprilTags(), config);
 
-        if (isStopRequested()) {
-            vision.close();
-            return;
+            routes.execute(startTime);
+        } finally {
+            drivetrain.stop();
+            if (shooter != null) shooter.stop();
+            if (vision != null) vision.close();
         }
-
-        odometry.reset();
-        routes.execute();
-        drivetrain.stop();
-        shooter.stop();
-        vision.close();
     }
 }
