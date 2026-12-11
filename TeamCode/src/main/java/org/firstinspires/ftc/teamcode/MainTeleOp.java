@@ -45,7 +45,7 @@ public class MainTeleOp extends OpMode {
 
         lastLb = currentLb;
 
-        telemetry.addData("Shooter", shooter.isBusy() ? "MOVING" : "READY");
+        shooter.addTelemetry(telemetry);
 
         boolean currentRb = gamepad1.right_bumper;
 
@@ -68,9 +68,6 @@ public class MainTeleOp extends OpMode {
         telemetry.addData("Drive", drive);
         telemetry.addData("Turn", turn);
         telemetry.addData("Intake", outtaking ? "CUSPINDO" : (activeIntake ? "COLETANDO" : "PARADO"));
-
-        telemetry.addData("Shooter Left", shooter.getLeftPosition());
-        telemetry.addData("Shooter Right", shooter.getRightPosition());
 
         telemetry.update();
     }

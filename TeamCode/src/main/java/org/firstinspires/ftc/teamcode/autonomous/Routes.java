@@ -97,8 +97,15 @@ public class Routes {
             if (reached && align(first) && active(scoreEnd - (long)(CYCLE_SECONDS * 1e9))) {
                 shooter.launch();
                 long stop = Math.min(scoreEnd, System.nanoTime() + (long)(CYCLE_SECONDS * 1e9));
-                while (active(stop) && shooter.isBusy()) { shooter.update(); op.idle(); }
+                while (active(stop) && shooter.isBusy()) {
+                    shooter.update();
+                    shooter.addTelemetry(op.telemetry);
+                    op.telemetry.update();
+                    op.idle();
+                }
                 shooter.stop();
+                shooter.addTelemetry(op.telemetry);
+                op.telemetry.update();
             }
         }
         odometry.setDeadline(end);

@@ -4,6 +4,8 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.robotcore.external.Telemetry;
+
 public class Shooter {
 
     private static final int LAUNCH_TICKS = 101;
@@ -12,18 +14,27 @@ public class Shooter {
 
     private static final double RETURN_POWER = 0.1;
     private static final double RETURN_MIN_POWER = 0.05;
-    private static final int SLOW_ZONE_TICKS = 70;
+    private static final int SLOW_ZONE_TICKS = 24;
     private static final int HOME_TOLERANCE_TICKS = 3;
     private static final double RETURN_TIMEOUT_S = 5.0;
 
-    private enum State { IDLE, LAUNCHING, RETURNING }
+    private static final double SYNC_GAIN = 0.002; // power per tick of skew
+    private static final double MAX_TRIM = 0.015;
+    private static final int CRITICAL_SKEW_TICKS = 12;
+    private static final double SETTLE_S = 0.10;
+
+    private enum State { IDLE, LAUNCHING, RETURNING, FAULT }
 
     private final DcMotor leftMotor;
     private final DcMotor rightMotor;
     private final ElapsedTime timer = new ElapsedTime();
 
     private State state = State.IDLE;
-    private final int homePosition;
+    private final int leftHome, rightHome;
+    private final ElapsedTime cycle = new ElapsedTime();
+    private double lastCycleSeconds, settledSince = -1;
+    private String fault = "";
+    private boolean correctingOvershoot;
 
     public Shooter(HardwareMap hardwareMap) {
         leftMotor = hardwareMap.get(DcMotor.class, "catapultLeft");
@@ -38,7 +49,8 @@ public class Shooter {
         leftMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         rightMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
-        homePosition = rightMotor.getCurrentPosition();
+        leftHome = leftMotor.getCurrentPosition();
+        rightHome = rightMotor.getCurrentPosition();
         stop();
     }
 
@@ -47,29 +59,85 @@ public class Shooter {
             return;
         }
 
+        if (!atHome(getLeftPosition() - leftHome, getRightPosition() - rightHome)) {
+            fail("Catapult outside home before launch");
+            return;
+        }
+        cycle.reset();
+        settledSince = -1;
+        correctingOvershoot = false;
         state = State.LAUNCHING;
         timer.reset();
         setPower(LAUNCH_POWER);
     }
 
     public void update() {
-        if (state == State.IDLE) {
-            return;
-        }
-
-        int displacement = rightMotor.getCurrentPosition() - homePosition;
-
+        if (!isBusy()) return;
+        int right = rightMotor.getCurrentPosition() - rightHome;
         if (state == State.LAUNCHING) {
-            if (displacement >= LAUNCH_TICKS || timer.seconds() >= LAUNCH_TIMEOUT_S) {
-                state = State.RETURNING;
-                timer.reset();
-                setPower(-returnPower(displacement));
+            if (right < LAUNCH_TICKS && timer.seconds() < LAUNCH_TIMEOUT_S) return;
+            state = State.RETURNING;
+            timer.reset();
+            if (Math.min(getLeftPosition() - leftHome, right) <= HOME_TOLERANCE_TICKS) {
+                fail("No confirmed outbound encoder travel");
+                return;
             }
-        } else if (displacement <= HOME_TOLERANCE_TICKS || timer.seconds() >= RETURN_TIMEOUT_S) {
-            stop();
-        } else {
-            setPower(-returnPower(displacement));
         }
+        updateReturn(getLeftPosition() - leftHome, right);
+    }
+
+    private boolean atHome(int left, int right) {
+        return Math.abs(left) <= HOME_TOLERANCE_TICKS && Math.abs(right) <= HOME_TOLERANCE_TICKS;
+    }
+
+    private void updateReturn(int left, int right) {
+        double elapsed = timer.seconds();
+        int skew = left - right;
+        if (elapsed >= RETURN_TIMEOUT_S) {
+            fail("Return timed out");
+        } else if (Math.abs(skew) >= CRITICAL_SKEW_TICKS) {
+            fail("Critical encoder skew");
+        } else if (atHome(left, right)) {
+            setPower(0);
+            if (settledSince < 0) settledSince = elapsed;
+            if (elapsed - settledSince >= SETTLE_S) {
+                lastCycleSeconds = cycle.seconds();
+                state = State.IDLE;
+            }
+        } else {
+            settledSince = -1;
+            // Both shafts must have a common direction toward the home window.
+            int low = Math.min(left, right), high = Math.max(left, right);
+            boolean overshot = low < -HOME_TOLERANCE_TICKS;
+            if ((overshot && high > HOME_TOLERANCE_TICKS) || (!overshot && correctingOvershoot)) {
+                fail("No stable shared return direction");
+                return;
+            }
+            correctingOvershoot |= overshot;
+            double base = overshot ? RETURN_MIN_POWER : -returnPower(high);
+            double trim = Math.max(-MAX_TRIM, Math.min(MAX_TRIM, skew * SYNC_GAIN));
+            // Derate the leading motor only. Both commands retain the common sign.
+            double sign = Math.signum(base);
+            leftMotor.setPower(base - sign * Math.max(0, sign * trim));
+            rightMotor.setPower(base - sign * Math.max(0, -sign * trim));
+        }
+    }
+
+    private void fail(String message) {
+        if (isBusy()) lastCycleSeconds = cycle.seconds();
+        setPower(0);
+        fault = message;
+        state = State.FAULT;
+    }
+
+    public void addTelemetry(Telemetry telemetry) {
+        int left = getLeftPosition(), right = getRightPosition();
+        telemetry.addData("Shooter", state);
+        telemetry.addData("Left current/home/error", "%d / %d / %+d", left, leftHome, left-leftHome);
+        telemetry.addData("Right current/home/error", "%d / %d / %+d", right, rightHome, right-rightHome);
+        telemetry.addData("Encoder skew (ticks)", (left-leftHome)-(right-rightHome));
+        telemetry.addData("Cycle (s)", "%.2f", isBusy() ? cycle.seconds() : lastCycleSeconds);
+        if (state == State.FAULT) telemetry.addData("Shooter fault", fault);
     }
 
     private double returnPower(int remainingTicks) {
@@ -78,12 +146,12 @@ public class Shooter {
     }
 
     public void stop() {
-        setPower(0);
-        state = State.IDLE;
+        if (isBusy()) fail("Cycle interrupted");
+        else setPower(0);
     }
 
     public boolean isBusy() {
-        return state != State.IDLE;
+        return state == State.LAUNCHING || state == State.RETURNING;
     }
 
     public int getLeftPosition() {
