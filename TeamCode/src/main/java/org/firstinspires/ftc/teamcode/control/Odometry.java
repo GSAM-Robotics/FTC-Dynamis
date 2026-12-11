@@ -10,6 +10,33 @@ import org.firstinspires.ftc.teamcode.subsystems.Drivetrain;
 
 public class Odometry {
 
+    private double yawOffset;
+    private long deadline = Long.MAX_VALUE;
+    private boolean completedMotion;
+    private static final double HEADING_KP = 0, HEADING_KI = 0, HEADING_KD = 0;
+    private final PIDController headingPID = new PIDController(HEADING_KP, HEADING_KI, HEADING_KD);
+
+    public void setDeadline(long absoluteNanoTime) { deadline = absoluteNanoTime; }
+    public static boolean needsCalibration() {
+        return (TURN_KP == 0 && TURN_KI == 0 && TURN_KD == 0) ||
+                (DRIVE_KP == 0 && DRIVE_KI == 0 && DRIVE_KD == 0);
+    }
+    public boolean succeeded() { return completedMotion; }
+
+    public void setPose(double px, double py, double degrees) {
+        x = px;
+        y = py;
+        theta = Math.toRadians(degrees);
+        yawOffset = theta - getImuTheta();
+        lastTheta = theta;
+        lastLeftTicks = leftMotor.getCurrentPosition();
+        lastRightTicks = rightMotor.getCurrentPosition();
+        accumulatedAngle = 0;
+        headingPID.reset();
+        turnPID.reset();
+        drivePID.reset();
+    }
+
     private double x = 0.0;
     private double y = 0.0;
     private double theta = 0.0;
@@ -27,6 +54,23 @@ public class Odometry {
     private Integer lastLeftTicks = null;
     private Integer lastRightTicks = null;
     private double lastTheta = 0.0;
+
+    private static final double TURN_KP = 0, TURN_KI = 0, TURN_KD = 0;
+    private final PIDController turnPID = new PIDController(TURN_KP, TURN_KI, TURN_KD);
+
+    private static final double DRIVE_KP = 0, DRIVE_KI = 0, DRIVE_KD = 0;
+    private final PIDController drivePID = new PIDController(DRIVE_KP, DRIVE_KI, DRIVE_KD);
+
+    private static final double MAX_TURN_POWER = 0.40;
+    private static final double MAX_DRIVE_POWER = 0.35;
+
+    private static final double ANGLE_TOLERANCE = 1.0;
+    private static final double DISTANCE_TOLERANCE = 0.01;
+
+    private static final double TURN_TIMEOUT = 4.0;
+    private static final double DRIVE_TIMEOUT = 5.0;
+
+    private static final double SETTLE_TIME = 0.2;
 
     public Odometry(
             DcMotor leftMotor,
@@ -51,14 +95,10 @@ public class Odometry {
         return orientation.getYaw(AngleUnit.RADIANS);
     }
 
-    private double degreesToRadians(double angleDeg) {
-        return Math.toRadians(angleDeg);
-    }
-
     public void update() {
         int leftTicks = leftMotor.getCurrentPosition();
         int rightTicks = rightMotor.getCurrentPosition();
-        double currentTheta = getImuTheta();
+        double currentTheta = getImuTheta() + yawOffset;
 
         if (lastLeftTicks == null || lastRightTicks == null) {
             lastLeftTicks = leftTicks;
@@ -80,9 +120,12 @@ public class Odometry {
 
         double deltaTheta = angleDifferenceRad(currentTheta, lastTheta);
         accumulatedAngle += deltaTheta;
+
         double thetaMid = lastTheta + deltaTheta / 2.0;
+
         x += distance * Math.cos(thetaMid);
         y += distance * Math.sin(thetaMid);
+
         theta = currentTheta;
 
         lastLeftTicks = leftTicks;
@@ -104,68 +147,170 @@ public class Odometry {
         return difference;
     }
 
-    private double calculatePower(double remaining, double maxPower, double minPower, double slowDownRange) {
-        double factor = Math.max(0.0, Math.min(1.0, remaining / slowDownRange));
-
-        return minPower + (maxPower - minPower) * factor;
-    }
-
     public void turnLeft(double targetAngleDeg) {
-        update();
-        accumulatedAngle = 0.0;
-
-        while (opMode.opModeIsActive()) {
-            update();
-
-            double remaining = targetAngleDeg - Math.toDegrees(accumulatedAngle);
-            if (remaining <= 0) break;
-
-            double power = calculatePower(remaining, 0.40, 0.10, 20.0);
-
-            drivetrain.setPower(-power, power);
-        }
-        drivetrain.stop();
+        turn(targetAngleDeg);
     }
 
     public void turnRight(double targetAngleDeg) {
+        turn(-targetAngleDeg);
+    }
+
+    private void turn(double targetAngleDeg) {
         update();
+
         accumulatedAngle = 0.0;
+        turnPID.reset();
 
-        while (opMode.opModeIsActive()) {
-            update();
+        long startTime = System.nanoTime();
 
-            double remaining = targetAngleDeg + Math.toDegrees(accumulatedAngle);
-            if (remaining <= 0) break;
+        double settledSince = -1.0;
+        boolean completed = false;
 
-            double power = calculatePower(remaining, 0.40, 0.10, 20.0);
+        try {
+            while (opMode.opModeIsActive() && System.nanoTime() < deadline) {
+                update();
 
-            drivetrain.setPower(power, -power);
+                double elapsed = (System.nanoTime() - startTime) / 1e9;
+
+                if (elapsed >= TURN_TIMEOUT) break;
+
+                double currentAngle = Math.toDegrees(accumulatedAngle);
+                double error = targetAngleDeg - currentAngle;
+
+                double power = turnPID.calculate(targetAngleDeg, currentAngle);
+
+                power = Math.max(-MAX_TURN_POWER,
+                        Math.min(MAX_TURN_POWER, power));
+
+                if (Math.abs(error) <= ANGLE_TOLERANCE) {
+                    power = 0.0;
+
+                    if (settledSince < 0.0) {
+                        settledSince = elapsed;
+                    }
+
+                    if (elapsed - settledSince >= SETTLE_TIME) {
+                        completed = true;
+                        break;
+                    }
+                } else {
+                    settledSince = -1.0;
+                }
+
+                drivetrain.setPower(-power, power);
+
+                opMode.telemetry.addData("Target Angle", "%.2f", targetAngleDeg);
+                opMode.telemetry.addData("Current Angle", "%.2f", currentAngle);
+                opMode.telemetry.addData("Angular Error", "%.2f", error);
+                opMode.telemetry.addData("IMU Yaw", "%.2f", Math.toDegrees(theta));
+                opMode.telemetry.addData("Pose / motion", "%.3f %.3f %.1f running", x, y, Math.toDegrees(theta));
+                opMode.telemetry.addData("PID Power", "%.4f", power);
+                opMode.telemetry.addData("Elapsed Time", "%.2f", elapsed);
+                opMode.telemetry.update();
+
+                opMode.sleep(10);
+            }
+        } finally {
+            drivetrain.stop();
+            completedMotion = completed;
         }
-        drivetrain.stop();
+
+        update();
+
+        double finalAngle = Math.toDegrees(accumulatedAngle);
+
+        opMode.telemetry.addData("Target Angle", "%.2f", targetAngleDeg);
+        opMode.telemetry.addData("Final Angle", "%.2f", finalAngle);
+        opMode.telemetry.addData("Final Error", "%.2f", targetAngleDeg - finalAngle);
+        opMode.telemetry.addData("Turn Status",
+                completed ? "Completed" : "Interrupted");
+        opMode.telemetry.update();
     }
 
     public void driveDistance(double targetDistance) {
         update();
 
+        drivePID.reset();
+        headingPID.reset();
+
         double startX = x;
         double startY = y;
+        double startTheta = theta;
 
-        while (opMode.opModeIsActive()) {
-            update();
+        long startTime = System.nanoTime();
 
-            double deltaX = x - startX;
-            double deltaY = y - startY;
-            double travelledDistance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+        double settledSince = -1.0;
+        boolean completed = false;
 
-            if (travelledDistance >= targetDistance) break;
+        try {
+            while (opMode.opModeIsActive() && System.nanoTime() < deadline) {
+                update();
 
-            double remaining = targetDistance - travelledDistance;
-            double power = calculatePower(remaining, 0.35, 0.1, 0.20);
+                double elapsed = (System.nanoTime() - startTime) / 1e9;
 
-            drivetrain.setPower(power, power);
+                if (elapsed >= DRIVE_TIMEOUT) break;
+
+                double deltaX = x - startX;
+                double deltaY = y - startY;
+
+                double travelledDistance =
+                        deltaX * Math.cos(startTheta)
+                                + deltaY * Math.sin(startTheta);
+
+                double error = targetDistance - travelledDistance;
+
+                double power = drivePID.calculate(targetDistance, travelledDistance);
+
+                power = Math.max(-MAX_DRIVE_POWER,
+                        Math.min(MAX_DRIVE_POWER, power));
+
+                if (Math.abs(error) <= DISTANCE_TOLERANCE) {
+                    power = 0.0;
+
+                    if (settledSince < 0.0) {
+                        settledSince = elapsed;
+                    }
+
+                    if (elapsed - settledSince >= SETTLE_TIME) {
+                        completed = true;
+                        break;
+                    }
+                } else {
+                    settledSince = -1.0;
+                }
+
+                double drift = Math.toDegrees(angleDifferenceRad(startTheta, theta));
+                double trim = power == 0 ? 0 : Math.max(-0.12, Math.min(0.12, headingPID.calculate(drift, 0)));
+                drivetrain.setPower(power - trim, power + trim);
+
+                opMode.telemetry.addData("Target Distance", "%.3f", targetDistance);
+                opMode.telemetry.addData("Current Distance", "%.3f", travelledDistance);
+                opMode.telemetry.addData("Distance Error", "%.3f", error);
+                opMode.telemetry.addData("IMU Yaw", "%.2f", Math.toDegrees(theta));
+                opMode.telemetry.addData("Pose / motion", "%.3f %.3f %.1f running", x, y, Math.toDegrees(theta));
+                opMode.telemetry.addData("PID Power", "%.4f", power);
+                opMode.telemetry.addData("Elapsed Time", "%.2f", elapsed);
+                opMode.telemetry.update();
+
+                opMode.sleep(10);
+            }
+        } finally {
+            drivetrain.stop();
+            completedMotion = completed;
         }
 
-        drivetrain.stop();
+        update();
+
+        double finalDistance =
+                (x - startX) * Math.cos(startTheta)
+                        + (y - startY) * Math.sin(startTheta);
+
+        opMode.telemetry.addData("Target Distance", "%.3f", targetDistance);
+        opMode.telemetry.addData("Final Distance", "%.3f", finalDistance);
+        opMode.telemetry.addData("Final Error", "%.3f", targetDistance - finalDistance);
+        opMode.telemetry.addData("Drive Status",
+                completed ? "Completed" : "Interrupted");
+        opMode.telemetry.update();
     }
 
     public void reset() {
@@ -174,6 +319,10 @@ public class Odometry {
         theta = 0.0;
         accumulatedAngle = 0.0;
 
+        turnPID.reset();
+        drivePID.reset();
+
+        yawOffset = 0;
         imu.resetYaw();
 
         lastTheta = 0.0;
