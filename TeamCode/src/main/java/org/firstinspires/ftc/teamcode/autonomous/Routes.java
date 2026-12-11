@@ -17,7 +17,9 @@ public class Routes {
     static final double LANE_Y = -1.00, PARK_Y = -1.48;
     static final double NEAR_SLOT = -0.58, FAR_SLOT = -1.16;
     // Horizontal distance from robot centre (floor projection) to raised CELL centre.
-    private static final double SHOOTING_DISTANCE = 0.0;
+    private static final double FIRST_SHOOTING_DISTANCE = WALL - CELL_X;
+    private static final double SECOND_SHOOTING_DISTANCE = WALL + CELL_Y;
+    private static final double WALL_POSE_TOLERANCE = 0.015;
     // Camera origin in robot forward/left/up axes, metres. Upright camera.
     private static final double CAMERA_FORWARD = -0.22, CAMERA_LEFT = 0, CAMERA_HEIGHT = 0.45;
     private static final double CAMERA_PITCH = 0, CAMERA_YAW = 180, SHOOTER_YAW = 180;
@@ -87,14 +89,37 @@ public class Routes {
         odometry.driveDistance(one ? WALL - BAY_X : WALL + LANE_Y);
         if (!odometry.succeeded()) return;
         if (!one && !go(side * ENTRY_X, LANE_Y)) return;
-        double station = CELL_X + SHOOTING_DISTANCE;
-        // Hold all rotations and short vision corrections outside the frame envelope.
-        if (tags != null && SHOOTING_DISTANCE > 0 && station >= 1.04 && station <= 1.32) {
+        // FIRST uses the end wall. SECOND uses the alliance wall to clear the FLOWER.
+        double stageX = first ? BAY_X : -CELL_X;
+        double stageY = first ? CELL_Y : LANE_Y;
+        double wallHeading = first ? 0 : 270;
+        boolean enteredWallApproach = false;
+        if (tags != null) {
             odometry.setDeadline(scoreEnd);
-            boolean reached = go(side * station, one ? alliance * odometry.getPose().y : LANE_Y)
-                    && go(side * station, CELL_Y)
-                    && face((first ? 180 : 0) - SHOOTER_YAW);
-            if (reached && align(first) && active(scoreEnd - (long)(CYCLE_SECONDS * 1e9))) {
+            boolean staged;
+            if (first) {
+                staged = go(stageX, one ? alliance * odometry.getPose().y : LANE_Y)
+                        && go(stageX, stageY);
+            } else {
+                staged = go(alliance * odometry.getPose().x, LANE_Y) && go(stageX, stageY);
+            }
+            boolean ready = false;
+            if (staged && face(wallHeading) && align(first, true) && face(wallHeading)) {
+                Odometry.Pose pose = odometry.getPose();
+                double wallX = first ? CELL_X + FIRST_SHOOTING_DISTANCE : -CELL_X;
+                double wallY = first ? CELL_Y : CELL_Y - SECOND_SHOOTING_DISTANCE;
+                double lateralError = first ? pose.y - alliance*wallY : pose.x - alliance*wallX;
+                double travel = first ? wallX - alliance*pose.x : alliance*pose.y - wallY;
+                if (Math.abs(lateralError) <= WALL_POSE_TOLERANCE && travel > 0 && active(scoreEnd)) {
+                    enteredWallApproach = true;
+                    odometry.driveDistance(travel);
+                    ready = odometry.succeeded() && align(first, false);
+                    pose = odometry.getPose();
+                    ready &= Math.hypot(pose.x-alliance*wallX, pose.y-alliance*wallY) <= WALL_POSE_TOLERANCE
+                            && Math.abs(Math.IEEEremainder(pose.thetaDeg-wallHeading-(alliance<0?180:0),360)) <= 1;
+                }
+            }
+            if (ready && active(scoreEnd - (long)(CYCLE_SECONDS * 1e9))) {
                 shooter.launch();
                 long stop = Math.min(scoreEnd, System.nanoTime() + (long)(CYCLE_SECONDS * 1e9));
                 while (active(stop) && shooter.isBusy()) {
@@ -109,6 +134,15 @@ public class Routes {
             }
         }
         odometry.setDeadline(end);
+        if (enteredWallApproach) {
+            // Back away on the docking axis before permitting another turn.
+            Odometry.Pose pose = odometry.getPose();
+            double retreat = first ? alliance*pose.x-stageX : stageY-alliance*pose.y;
+            if (retreat > 0.01) {
+                odometry.driveDistance(-retreat);
+                if (!odometry.succeeded()) return;
+            }
+        }
         park(first);
     }
 
@@ -177,7 +211,7 @@ public class Routes {
         if (go(slot, LANE_Y)) go(slot, PARK_Y);
     }
 
-    private boolean align(boolean first) {
+    private boolean align(boolean first, boolean allowTurn) {
         String name = (config.isBlue() ? "BLUE " : "RED ") +
                 ((first != config.isBlue()) ? "AUDIENCE" : "SCORING");
         long limit = Math.min(scoreEnd - (long)(CYCLE_SECONDS*1e9),
@@ -235,6 +269,7 @@ public class Routes {
                     }
                 } else {
                     count = 0;
+                    if (!allowTurn) return false;
                     double turn = angle*TURN_GAIN;
                     drive.setPower(-turn, turn);
                 }
